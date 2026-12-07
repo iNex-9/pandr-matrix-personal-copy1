@@ -984,7 +984,15 @@ class MatrixControlPanel(ctk.CTk):
         title.grid(row=0, column=0, columnspan=2, pady=(0, 20), sticky="w")
 
         self.value_of_choice = ctk.StringVar(value="Select Format")
-        self.question_menu = ctk.CTkOptionMenu(self.basen_frame, variable=self.value_of_choice, values=["Binary", "Hexadecimal", "Decimal"], font=ctk.CTkFont(size=18), height=56)
+        self.question_menu = ctk.CTkOptionMenu(
+            self.basen_frame,
+            variable=self.value_of_choice,
+            values=["Binary", "Hexadecimal", "Decimal"],
+            width=300,
+            height=72,
+            font=ctk.CTkFont(size=24, weight="bold"),
+            dropdown_font=ctk.CTkFont(size=24, weight="bold"),
+        )
         self.question_menu.grid(row=1, column=0, padx=10, pady=10, sticky="ew")
 
         submit_button = ctk.CTkButton(self.basen_frame, text='Generate Code', command=self.print_answers, font=ctk.CTkFont(size=18, weight="bold"), height=56)

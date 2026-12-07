@@ -42,6 +42,8 @@ try:
 			utils.displayCurrentTime()
 		elif mode == 'screensaver':
 			utils.screenSaver()
+		elif mode == 'weather':
+			utils.displayWeather()
 		elif 'disptext' in mode:
 			localText = mode.removeprefix('disptext ')
 			 # if localText.startswith()
