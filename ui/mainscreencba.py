@@ -3,6 +3,7 @@ import os
 import atexit
 import time
 import math
+import subprocess
 
 # ------------------ ROOT PATH FIX (MUST BE FIRST) ------------------
 # This forces Python to find the 'ui', 'matrix', and 'utils' folders correctly
@@ -10,6 +11,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(SCRIPT_DIR) if os.path.basename(SCRIPT_DIR) == "ui" else SCRIPT_DIR
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
+
+from utils.error_logging import configure_error_logging
+
+logger = configure_error_logging(__name__)
 
 # Now it is completely safe to import all custom local modules
 import customtkinter as ctk
@@ -29,6 +34,12 @@ class MatrixControlPanel(ctk.CTk):
     DEFAULT_MATRIX_BRIGHTNESS = DEFAULT_BRIGHTNESS
     MAX_MATRIX_BRIGHTNESS = MAX_BRIGHTNESS
     BRIGHTNESS_STEP = 5
+
+    def report_callback_exception(self, exc, val, traceback):
+        logger.error(
+            "Unhandled Tkinter callback exception",
+            exc_info=(exc, val, traceback),
+        )
 
     def __init__(self):
         super().__init__()
@@ -241,7 +252,7 @@ class MatrixControlPanel(ctk.CTk):
 
         # Tile 6: Poweroff
         btn_shutdown = ctk.CTkButton(self.features_frame, text="POWER OFF\n\n[ Shutdown Raspberry Pi ]", font=ctk.CTkFont(size=20, weight="bold"),
-                                     fg_color="#5A1A1A", hover_color="#7A2222", corner_radius=15, command=lambda: os.system('sudo shutdown now'))
+                                     fg_color="#5A1A1A", hover_color="#7A2222", corner_radius=15, command=self.shutdown_system)
         btn_shutdown.grid(row=2, column=2, padx=12, pady=12, sticky="nsew")
 
         btn_pomodoro = ctk.CTkButton(
@@ -339,6 +350,13 @@ class MatrixControlPanel(ctk.CTk):
             command=self.submit_text_reveal
         )
         reveal_submit.pack(side="right", padx=(0, 15), pady=(0, 15))
+
+    @staticmethod
+    def shutdown_system():
+        try:
+            subprocess.run(["sudo", "shutdown", "now"], check=True)
+        except (OSError, subprocess.CalledProcessError):
+            logger.exception("System shutdown command failed")
 
     def build_pomodoro_tab(self):
         self.pomodoro_frame.grid_columnconfigure(0, weight=1)
@@ -973,7 +991,7 @@ class MatrixControlPanel(ctk.CTk):
                     return
                 self.hide_keyboard()
             except Exception:
-                pass
+                logger.exception("Failed while handling an outside click")
 
     # ------------------ BASE N TAB (GENERATOR) ------------------
     def build_basen_tab(self):
@@ -1027,7 +1045,7 @@ class MatrixControlPanel(ctk.CTk):
             from ui import matrixTools
             matrixTools.quitMatrix()
         except Exception:
-            pass
+            logger.exception("Failed to stop the matrix worker during application exit")
         if self.winfo_exists():
             self.quit()
             self.destroy()

@@ -3,13 +3,17 @@ from rgbmatrix import graphics, RGBMatrix, RGBMatrixOptions
 import json
 import time
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 import string # Added By CBA
 from datetime import datetime # Added by CBA
 from urllib.error import URLError
 from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from utils.error_logging import configure_error_logging
+
+logger = configure_error_logging(__name__)
 
 WEATHER_LOCATION = "Dorchester"
 WEATHER_REFRESH_SECONDS = 600
@@ -19,6 +23,8 @@ _weather_next_fetch = 0.0
 _weather_stale = False
 _weather_logo = None
 _weather_logo_checked = False
+_screensaver_logo = None
+_screensaver_logo_checked = False
 
 # Clears matrix
 def clearScreen():
@@ -71,7 +77,7 @@ def _fetch_weather_data():
     forecast_url = "https://api.open-meteo.com/v1/forecast?" + urlencode({
         "latitude": location["latitude"],
         "longitude": location["longitude"],
-        "current": "temperature_2m,weather_code",
+        "current": "temperature_2m,weather_code,wind_speed_10m",
         "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max",
         "forecast_days": 1,
         "timezone": "auto",
@@ -82,10 +88,36 @@ def _fetch_weather_data():
     return {
         "temperature": round(float(current["temperature_2m"])),
         "code": int(current["weather_code"]),
+        "wind_speed": float(current["wind_speed_10m"]),
         "minimum": round(float(daily["temperature_2m_min"][0])),
         "maximum": round(float(daily["temperature_2m_max"][0])),
         "rain": int(daily["precipitation_probability_max"][0]),
     }
+
+def _get_weather_data():
+    global _weather_data, _weather_next_fetch, _weather_stale
+
+    now = time.monotonic()
+    if now >= _weather_next_fetch:
+        try:
+            _weather_data = _fetch_weather_data()
+            _weather_stale = False
+            _weather_next_fetch = now + WEATHER_REFRESH_SECONDS
+        except (
+            URLError,
+            TimeoutError,
+            OSError,
+            HTTPException,
+            json.JSONDecodeError,
+            KeyError,
+            TypeError,
+            UnicodeDecodeError,
+            ValueError,
+        ):
+            logger.exception("Weather data fetch failed")
+            _weather_next_fetch = now + WEATHER_RETRY_SECONDS
+            _weather_stale = _weather_data is not None
+    return _weather_data
 
 def _weather_description(code):
     if code == 0:
@@ -156,6 +188,7 @@ def _draw_weather_logo(canvas):
                 _weather_logo = image.convert("RGBA")
             _weather_logo.thumbnail((18, 18))
         except OSError:
+            logger.exception("Unable to load weather display logo")
             _weather_logo = None
 
     if _weather_logo is None:
@@ -177,38 +210,12 @@ def _draw_weather_error():
     initialise.canvas = initialise.rgbMatrix.SwapOnVSync(initialise.canvas)
 
 def displayWeather():
-    global _weather_data, _weather_next_fetch, _weather_stale
-
-    now = time.monotonic()
-    if _weather_data is None and now < _weather_next_fetch:
+    data = _get_weather_data()
+    if data is None:
         _draw_weather_error()
         time.sleep(1)
         return
 
-    if now >= _weather_next_fetch:
-        try:
-            _weather_data = _fetch_weather_data()
-            _weather_stale = False
-            _weather_next_fetch = now + WEATHER_REFRESH_SECONDS
-        except (
-            URLError,
-            TimeoutError,
-            OSError,
-            HTTPException,
-            json.JSONDecodeError,
-            KeyError,
-            TypeError,
-            UnicodeDecodeError,
-            ValueError,
-        ):
-            _weather_next_fetch = now + WEATHER_RETRY_SECONDS
-            if _weather_data is None:
-                _draw_weather_error()
-                time.sleep(1)
-                return
-            _weather_stale = True
-
-    data = _weather_data
     initialise.canvas.Clear()
     graphics.DrawText(initialise.canvas, consts.smallFont, 0, 9, consts.GREEN, "DORCHESTER")
     _draw_weather_logo(initialise.canvas)
@@ -252,6 +259,114 @@ def displayWeather():
     )
     initialise.canvas = initialise.rgbMatrix.SwapOnVSync(initialise.canvas)
     time.sleep(1)
+
+def _matrix_size():
+    return (
+        getattr(initialise.rgbMatrix, "width", 128),
+        getattr(initialise.rgbMatrix, "height", 64),
+    )
+
+def _draw_screensaver_cloud(draw, left, top):
+    draw.ellipse((left + 6, top + 2, left + 16, top + 12), fill="white")
+    draw.ellipse((left + 12, top, left + 24, top + 12), fill="white")
+    draw.ellipse((left + 18, top + 4, left + 30, top + 14), fill="white")
+    draw.rectangle((left + 8, top + 8, left + 26, top + 16), fill="white")
+
+def _draw_screensaver_icon(draw, left, top, data):
+    code = data["code"]
+    if data["wind_speed"] >= 28:
+        draw.arc((left, top, left + 26, top + 10), start=10, end=180, fill=(120, 220, 255), width=1)
+        draw.arc((left + 4, top + 8, left + 30, top + 18), start=10, end=180, fill=(120, 220, 255), width=1)
+    elif 51 <= code <= 67 or 80 <= code <= 82 or code >= 95:
+        _draw_screensaver_cloud(draw, left, top)
+        for offset in (8, 14, 20):
+            draw.line(
+                (left + offset, top + 18, left + offset - 2, top + 26),
+                fill=(90, 160, 255),
+                width=1,
+            )
+    else:
+        _draw_screensaver_cloud(draw, left, top)
+
+def _draw_screensaver_computer(draw, left, top):
+    outline = (180, 220, 255)
+    draw.rounded_rectangle(
+        (left, top + 2, left + 26, top + 18),
+        radius=2,
+        outline=outline,
+        width=1,
+    )
+    draw.rectangle((left + 4, top + 5, left + 22, top + 14), fill=(20, 40, 60))
+    draw.rectangle((left + 9, top + 18, left + 17, top + 22), fill=outline)
+    draw.rectangle((left + 6, top + 22, left + 20, top + 24), fill=outline)
+
+def screenSaver():
+    global _screensaver_logo, _screensaver_logo_checked
+
+    width, height = _matrix_size()
+    now = datetime.now().astimezone()
+    data = _get_weather_data()
+    image = Image.new("RGB", (width, height), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default()
+
+    draw.text((2, 1), now.strftime("%H:%M:%S"), fill=(0, 255, 0), font=font)
+    temperature = "--" if data is None else str(data["temperature"])
+    draw.text((2, 12), f"Dorchester {temperature}C", fill=(255, 255, 255), font=font)
+    draw.text((2, 22), now.strftime("%a %d %b"), fill=(120, 200, 255), font=font)
+    if data is not None:
+        label = (
+            "WIND"
+            if data["wind_speed"] >= 28
+            else {
+                "MOSTLY SUN": "SUN",
+                "PART CLOUD": "PARTLY",
+                "CLOUDY": "CLOUD",
+            }.get(_weather_description(data["code"]), _weather_description(data["code"])[:6])
+        )
+        draw.text((width - 42, 20), label, fill=(255, 255, 255), font=font)
+        _draw_screensaver_icon(draw, width - 42, 2, data)
+    else:
+        draw.text((width - 48, 20), "No data", fill=(255, 255, 255), font=font)
+
+    _draw_screensaver_computer(draw, width - 30, height - 28)
+
+    if not _screensaver_logo_checked:
+        _screensaver_logo_checked = True
+        try:
+            with Image.open("logo.png") as logo:
+                _screensaver_logo = logo.convert("RGBA")
+            _screensaver_logo.thumbnail((28, 28))
+        except OSError:
+            logger.exception("Unable to load screensaver logo")
+            _screensaver_logo = None
+    if _screensaver_logo is not None:
+        image.paste(
+            _screensaver_logo,
+            (2, height - _screensaver_logo.height - 2),
+            _screensaver_logo,
+        )
+
+    initialise.rgbMatrix.SetImage(image, 0, 0)
+    time.sleep(1)
+
+def price():
+    width, height = _matrix_size()
+    try:
+        with Image.open("price.png") as source:
+            image = source.convert("RGB")
+        image.thumbnail((width, height))
+    except OSError:
+        logger.exception("Unable to load Mr. Price image")
+        initialise.canvas.Clear()
+        graphics.DrawText(initialise.canvas, consts.medFont, 0, 22, consts.RED, "PRICE IMAGE")
+        graphics.DrawText(initialise.canvas, consts.medFont, 0, 40, consts.WHITE, "NOT FOUND")
+        initialise.canvas = initialise.rgbMatrix.SwapOnVSync(initialise.canvas)
+        return
+
+    x = (width - image.width) // 2
+    y = (height - image.height) // 2
+    initialise.rgbMatrix.SetImage(image, x, y)
 
 def displayPomodoro(end_timestamp, break_minutes):
     remaining = max(0, int(end_timestamp - time.time() + 0.999))
@@ -301,9 +416,20 @@ def drawTimer(timer_text, strobe=False, left_text=None, right_text=None):
     initialise.canvas = initialise.rgbMatrix.SwapOnVSync(initialise.canvas)
 
 def dispLogo():
-    image = Image.open('logo.png')
-    image.thumbnail((50, 50), Image.ANTIALIAS)
-    initialise.rgbMatrix.SetImage(image.convert('RGB'),37,5) # rgbMatrix is not global its only created inside initialise.py 
+    width, height = _matrix_size()
+    try:
+        with Image.open("logo.png") as source:
+            image = source.convert("RGB")
+        image.thumbnail((50, 50))
+    except OSError:
+        logger.exception("Unable to load logo image")
+        initialise.canvas.Clear()
+        graphics.DrawText(initialise.canvas, consts.medFont, 0, 22, consts.RED, "LOGO IMAGE")
+        graphics.DrawText(initialise.canvas, consts.medFont, 0, 40, consts.WHITE, "NOT FOUND")
+        initialise.canvas = initialise.rgbMatrix.SwapOnVSync(initialise.canvas)
+        return
+
+    initialise.rgbMatrix.SetImage(image, (width - image.width) // 2, (height - image.height) // 2)
 # Code By CBA
 def revtext(text): # Reveal Text
 	temp = ''

@@ -1,12 +1,19 @@
-from matrix import utils, consts
 import sys
 
 import threading
+from queue import Empty, Queue
+
+from utils.error_logging import configure_error_logging
+
+logger = configure_error_logging(__name__)
+
+from matrix import utils, consts
+
+commands = Queue()
 
 def checkInput():
-	global mode
-	while True:
-        	mode = input()
+	for line in sys.stdin:
+		commands.put(line.rstrip('\n'))
 
 inputChecker = threading.Thread(target=checkInput, daemon=True)
 
@@ -14,9 +21,27 @@ inputChecker.start()
 
 mode = ""
 last_brightness_command = None
+continuous_modes = (
+	'clock',
+	'weather',
+	'screensaver',
+)
 
 try:
 	while True:
+		if mode in continuous_modes or mode.startswith((
+			'brightness ',
+			'pomodoro ',
+			'countdown ',
+			'stopwatch ',
+		)):
+			try:
+				mode = commands.get_nowait()
+			except Empty:
+				pass
+		else:
+			mode = commands.get()
+
 		if not mode.startswith('brightness '):
 			last_brightness_command = None
 
@@ -44,6 +69,8 @@ try:
 			utils.screenSaver()
 		elif mode == 'weather':
 			utils.displayWeather()
+		elif mode == 'price':
+			utils.price()
 		elif 'disptext' in mode:
 			localText = mode.removeprefix('disptext ')
 			 # if localText.startswith()
@@ -54,6 +81,8 @@ try:
 			localText = mode.removeprefix('revtext ')
 			utils.revtext(localText)
 		else:
+			if mode:
+				logger.error("Unknown matrix command: %r", mode)
 			utils.clearScreen()
 
 except KeyboardInterrupt:
