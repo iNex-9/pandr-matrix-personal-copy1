@@ -12,7 +12,7 @@ ROOT_DIR = os.path.dirname(SCRIPT_DIR) if os.path.basename(SCRIPT_DIR) == "ui" e
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
-from utils.error_logging import configure_error_logging
+from utils.error_logging import configure_error_logging, error_logging_enabled
 
 logger = configure_error_logging(__name__)
 
@@ -36,10 +36,13 @@ class MatrixControlPanel(ctk.CTk):
     BRIGHTNESS_STEP = 5
 
     def report_callback_exception(self, exc, val, traceback):
-        logger.error(
-            "Unhandled Tkinter callback exception",
-            exc_info=(exc, val, traceback),
-        )
+        if error_logging_enabled():
+            logger.error(
+                "Unhandled Tkinter callback exception",
+                exc_info=(exc, val, traceback),
+            )
+        else:
+            super().report_callback_exception(exc, val, traceback)
 
     def __init__(self):
         super().__init__()
@@ -356,6 +359,8 @@ class MatrixControlPanel(ctk.CTk):
         try:
             subprocess.run(["sudo", "shutdown", "now"], check=True)
         except (OSError, subprocess.CalledProcessError):
+            if not error_logging_enabled():
+                raise
             logger.exception("System shutdown command failed")
 
     def build_pomodoro_tab(self):

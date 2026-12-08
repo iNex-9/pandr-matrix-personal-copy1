@@ -1,10 +1,15 @@
 import fcntl
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
 
 ERROR_LOG_PATH = Path(__file__).resolve().parents[1] / "error_logs.txt"
+
+
+def error_logging_enabled():
+    return os.environ.get("PANDR_ERROR_LOGGING", "1") != "0"
 
 
 class ProcessSafeFileHandler(logging.FileHandler):
@@ -43,6 +48,12 @@ def _handle_unraisable_exception(args):
 
 
 def configure_error_logging(logger_name):
+    logger = logging.getLogger(logger_name)
+    if not error_logging_enabled():
+        logger.addHandler(logging.NullHandler())
+        logger.propagate = False
+        return logger
+
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.ERROR)
 
@@ -64,4 +75,4 @@ def configure_error_logging(logger_name):
         threading.excepthook = _handle_thread_exception
     if hasattr(sys, "unraisablehook"):
         sys.unraisablehook = _handle_unraisable_exception
-    return logging.getLogger(logger_name)
+    return logger
