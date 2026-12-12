@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -9,7 +10,52 @@ from utils.error_logging import configure_error_logging
 
 logger = configure_error_logging(__name__)
 
-matrixCommand = [sys.executable, '-m', 'matrix.matrixControl']
+def _supports_matrix_runtime(python_executable):
+    try:
+        subprocess.run(
+            [
+                python_executable,
+                "-c",
+                "import rgbmatrix; import PIL",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        return False, str(error)
+    return True, ""
+
+
+def _select_matrix_python():
+    candidates = [sys.executable]
+    system_python = shutil.which("python3")
+    if system_python and os.path.abspath(system_python) != os.path.abspath(sys.executable):
+        candidates.append(system_python)
+
+    failures = []
+    for python_executable in candidates:
+        supported, error = _supports_matrix_runtime(python_executable)
+        if supported:
+            if python_executable != sys.executable:
+                logger.error(
+                    "UI Python %s lacks the matrix runtime; using %s for the worker",
+                    sys.executable,
+                    python_executable,
+                )
+            return python_executable
+        failures.append(f"{python_executable}: {error}")
+
+    raise RuntimeError(
+        "No Python interpreter can import both rgbmatrix and Pillow. "
+        + "; ".join(failures)
+    )
+
+
+matrixPython = _select_matrix_python()
+matrixCommand = [matrixPython, '-m', 'matrix.matrixControl']
 if os.geteuid() != 0:
     matrixCommand = ['sudo', '-H', *matrixCommand]
 
@@ -42,10 +88,13 @@ def controlMatrix(args):
     matrixProc.stdin.write(args + '\n')
 
 
-def quitMatrix():
+def quitMatrix(timeout=3):
     global _shutdown_requested
+    if matrixProc.poll() is not None:
+        return
     _shutdown_requested = True
-    matrixProc.send_signal(signal.SIGINT) # This is extremely poor practice, and should be fixed
+    matrixProc.send_signal(signal.SIGINT)
+    matrixProc.wait(timeout=timeout)
 
 def dispClock():
     controlMatrix('clock')

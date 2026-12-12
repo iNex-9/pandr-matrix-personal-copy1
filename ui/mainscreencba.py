@@ -357,6 +357,11 @@ class MatrixControlPanel(ctk.CTk):
     @staticmethod
     def shutdown_system():
         try:
+            matrix.quitMatrix()
+        except (OSError, subprocess.TimeoutExpired):
+            logger.exception("Failed to clear the matrix before system shutdown")
+
+        try:
             subprocess.run(["sudo", "shutdown", "now"], check=True)
         except (OSError, subprocess.CalledProcessError):
             if not error_logging_enabled():
@@ -988,11 +993,21 @@ class MatrixControlPanel(ctk.CTk):
         self.active_entry = None
         self.focus_set()
 
+    @staticmethod
+    def _is_widget_within(widget, container):
+        while widget is not None:
+            if widget == container:
+                return True
+            widget = getattr(widget, "master", None)
+        return False
+
     def check_click_outside(self, event):
         if self.keyboard_frame:
             try:
-                w = event.widget
-                if w in [self.announcement_entry, self.reveal_entry] or (hasattr(w, 'master') and w.master == self.keyboard_frame) or w == self.keyboard_frame:
+                if (
+                    self._is_widget_within(event.widget, self.keyboard_frame)
+                    or self._is_widget_within(event.widget, self.active_entry)
+                ):
                     return
                 self.hide_keyboard()
             except Exception:
@@ -1011,11 +1026,12 @@ class MatrixControlPanel(ctk.CTk):
             self.basen_frame,
             variable=self.value_of_choice,
             values=["Binary", "Hexadecimal", "Decimal"],
-            width=300,
-            height=72,
-            font=ctk.CTkFont(size=24, weight="bold"),
-            dropdown_font=ctk.CTkFont(size=24, weight="bold"),
+            width=360,
+            height=88,
+            font=ctk.CTkFont(size=28, weight="bold"),
+            dropdown_font=ctk.CTkFont(size=36, weight="bold"),
         )
+        self.question_menu._dropdown_menu.configure(min_character_width=26)
         self.question_menu.grid(row=1, column=0, padx=10, pady=10, sticky="ew")
 
         submit_button = ctk.CTkButton(self.basen_frame, text='Generate Code', command=self.print_answers, font=ctk.CTkFont(size=18, weight="bold"), height=56)

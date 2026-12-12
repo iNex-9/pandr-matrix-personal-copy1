@@ -32,9 +32,12 @@ def clearScreen():
 
 def setBrightness(brightness):
     brightness = max(0, min(initialise.MAX_BRIGHTNESS, int(brightness)))
-    initialise.save_brightness(brightness)
-    initialise.rgbMatrix.SetBrightness(brightness)
+    initialise.rgbMatrix.brightness = brightness
     initialise.current_brightness = brightness
+    try:
+        initialise.save_brightness(brightness)
+    except OSError:
+        logger.exception("Could not save brightness setting; applied brightness for this run")
     return brightness
 
 # Displays given text to the matrix
